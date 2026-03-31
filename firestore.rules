@@ -1,0 +1,132 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: destinations
+    // Fields:
+    //   - name: string (required, 1-100 chars)
+    //   - region: string (required, 1-50 chars)
+    //   - description: string (required, 1-1000 chars)
+    //   - image: string (required, valid URL)
+    //   - type: string (required, one of: adventure, luxury, cultural, nature)
+    //   - price: number (required, positive)
+    //
+    // Collection: packages
+    // Fields:
+    //   - destination: string (required, 1-100 chars)
+    //   - duration: string (required, 1-50 chars)
+    //   - price: number (required, positive)
+    //   - rating: number (required, 0-5)
+    //   - image: string (required, valid URL)
+    //   - highlights: list (required, strings)
+    //   - includes: list (required, strings)
+    //   - itinerary: list (required, objects with day, title, description)
+    //
+    // Collection: users
+    // Fields:
+    //   - uid: string (required, matches document ID)
+    //   - email: string (required, valid email)
+    //   - role: string (required, one of: admin, user)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    function isAdmin() {
+      return isAuthenticated() && 
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' || 
+         (request.auth.token.email == "ahmdwebs01@gmail.com" && request.auth.token.email_verified == true));
+    }
+    
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+    
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+    
+    function isValidUrl(url) {
+      return url is string && (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+    
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+    
+    function isValidDestination(data) {
+      return hasRequiredFields(['name', 'region', 'description', 'image', 'type', 'price']) &&
+             hasOnlyAllowedFields(['id', 'name', 'region', 'description', 'image', 'type', 'price']) &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.region is string && data.region.size() > 0 && data.region.size() <= 50 &&
+             data.description is string && data.description.size() > 0 && data.description.size() <= 1000 &&
+             isValidUrl(data.image) &&
+             data.type in ['adventure', 'luxury', 'cultural', 'nature'] &&
+             data.price is number && data.price >= 0;
+    }
+    
+    function isValidPackage(data) {
+      return hasRequiredFields(['destination', 'duration', 'price', 'rating', 'image', 'highlights', 'includes', 'itinerary']) &&
+             hasOnlyAllowedFields(['id', 'destination', 'duration', 'price', 'rating', 'image', 'highlights', 'includes', 'itinerary']) &&
+             data.destination is string && data.destination.size() > 0 && data.destination.size() <= 100 &&
+             data.duration is string && data.duration.size() > 0 && data.duration.size() <= 50 &&
+             data.price is number && data.price >= 0 &&
+             data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+             isValidUrl(data.image) &&
+             data.highlights is list &&
+             data.includes is list &&
+             data.itinerary is list;
+    }
+    
+    function isValidUser(data) {
+      return hasRequiredFields(['uid', 'email', 'role']) &&
+             hasOnlyAllowedFields(['uid', 'email', 'role']) &&
+             data.uid == request.auth.uid &&
+             isValidEmail(data.email) &&
+             data.role in ['admin', 'user'];
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /destinations/{destinationId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin() && isValidDestination(request.resource.data);
+    }
+    
+    match /packages/{packageId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin() && isValidPackage(request.resource.data);
+    }
+    
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isAuthenticated() && isOwner(userId) && isValidUser(request.resource.data) && (request.resource.data.role == 'user' || isAdmin());
+      allow update: if isAuthenticated() && isOwner(userId) && isValidUser(request.resource.data) && (request.resource.data.role == resource.data.role || isAdmin());
+      allow delete: if isAdmin();
+    }
+    
+    match /test/connection {
+      allow read: if true;
+    }
+  }
+}
